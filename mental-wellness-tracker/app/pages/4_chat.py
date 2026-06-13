@@ -1,0 +1,67 @@
+"""Wellness companion chat page."""
+
+import streamlit as st
+
+from app.components.crisis_panel import render_crisis_panel
+from app.config import get_settings
+from app.context import ensure_session_state, get_chat_service
+from app.styles import apply_styles
+from src.llm.schemas import ChatTurn
+
+apply_styles()
+settings = get_settings()
+user_id = ensure_session_state()
+
+if not st.session_state.get("disclaimer_accepted"):
+    st.warning("Please complete onboarding on the Home page first.")
+    st.stop()
+
+st.header("Wellness Companion")
+st.markdown(
+    f"Chat with your empathetic AI companion. "
+    f"Max {settings.max_chat_turns} messages per session."
+)
+
+if "chat_messages" not in st.session_state:
+    st.session_state.chat_messages = []
+if "chat_turns" not in st.session_state:
+    st.session_state.chat_turns = 0
+
+chat_service = get_chat_service()
+turns_left = settings.max_chat_turns - st.session_state.chat_turns
+st.caption(f"Messages remaining this session: {max(0, turns_left)}")
+
+if st.button("New Session"):
+    st.session_state.chat_messages = []
+    st.session_state.chat_turns = 0
+    st.rerun()
+
+for msg in st.session_state.chat_messages:
+    with st.chat_message(msg["role"]):
+        st.markdown(msg["content"])
+
+user_input = st.chat_input("Share how you're feeling...")
+if user_input:
+    st.session_state.chat_messages.append({"role": "user", "content": user_input})
+
+    history = [
+        ChatTurn(role=m["role"], content=m["content"])
+        for m in st.session_state.chat_messages[:-1]
+    ]
+
+    with st.spinner("Thinking..."):
+        result = chat_service.send_message(
+            user_id=user_id,
+            user_message=user_input,
+            session_turns=st.session_state.chat_turns,
+            session_history=history,
+        )
+
+    if result.crisis:
+        render_crisis_panel()
+    elif result.error:
+        st.error(result.error)
+    elif result.message:
+        st.session_state.chat_messages.append({"role": "assistant", "content": result.message})
+        st.session_state.chat_turns += 1
+        st.rerun()
